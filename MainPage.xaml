@@ -51,6 +51,38 @@
                         <FontIcon Glyph="&#xE774;" />
                     </SelectorBarItem.Icon>
                 </SelectorBarItem>
+
+                <SelectorBarItem
+                    x:Name="PrinterInfoTabItem"
+                    Text="PrinterInfo">
+                    <SelectorBarItem.Icon>
+                        <FontIcon Glyph="&#xE749;" />
+                    </SelectorBarItem.Icon>
+                </SelectorBarItem>
+
+                <SelectorBarItem
+                    x:Name="ExcelTabItem"
+                    Text="Excel">
+                    <SelectorBarItem.Icon>
+                        <FontIcon Glyph="&#xE9F9;" />
+                    </SelectorBarItem.Icon>
+                </SelectorBarItem>
+
+                <SelectorBarItem
+                    x:Name="WordTabItem"
+                    Text="Word">
+                    <SelectorBarItem.Icon>
+                        <FontIcon Glyph="&#xE8A5;" />
+                    </SelectorBarItem.Icon>
+                </SelectorBarItem>
+
+                <SelectorBarItem
+                    x:Name="ModelsTabItem"
+                    Text="Models">
+                    <SelectorBarItem.Icon>
+                        <FontIcon Glyph="&#xE896;" />
+                    </SelectorBarItem.Icon>
+                </SelectorBarItem>
             </SelectorBar>
         </Border>
 
@@ -154,6 +186,15 @@
                                     IsChecked="True"
                                     ToolTipService.ToolTip="Apply Fast Blur Fusion foreground color estimation on soft hair/edges" />
                             </StackPanel>
+
+                            <CheckBox
+                                x:Name="ShowMetadataCheckBox"
+                                VerticalAlignment="Center"
+                                Checked="ShowMetadataCheckBox_Changed"
+                                Content="Print Metadata"
+                                IsChecked="True"
+                                ToolTipService.ToolTip="Display timing &amp; settings metadata and print it onto saved image files for comparison"
+                                Unchecked="ShowMetadataCheckBox_Changed" />
                         </StackPanel>
 
                         <!-- Model Status / Download -->
@@ -506,10 +547,45 @@
                                             x:Name="CustomBackdropImage"
                                             Stretch="UniformToFill"
                                             Visibility="Collapsed" />
-                                        <Image
-                                            x:Name="PreviewImage"
-                                            Margin="12"
-                                            Stretch="Uniform" />
+                                        <ScrollViewer
+                                            x:Name="PreviewScrollViewer"
+                                            HorizontalScrollBarVisibility="Auto"
+                                            HorizontalScrollMode="Enabled"
+                                            MaxZoomFactor="8.0"
+                                            MinZoomFactor="1.0"
+                                            SizeChanged="PreviewScrollViewer_SizeChanged"
+                                            VerticalScrollBarVisibility="Auto"
+                                            VerticalScrollMode="Enabled"
+                                            ViewChanged="PreviewScrollViewer_ViewChanged"
+                                            ZoomMode="Enabled">
+                                            <Grid
+                                                x:Name="BrushSurfaceGrid"
+                                                Padding="0"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                Background="Transparent"
+                                                PointerCanceled="BrushSurfaceGrid_PointerReleased"
+                                                PointerExited="BrushSurfaceGrid_PointerExited"
+                                                PointerMoved="BrushSurfaceGrid_PointerMoved"
+                                                PointerPressed="BrushSurfaceGrid_PointerPressed"
+                                                PointerReleased="BrushSurfaceGrid_PointerReleased"
+                                                PointerWheelChanged="BrushSurfaceGrid_PointerWheelChanged">
+                                                <Image
+                                                    x:Name="PreviewImage"
+                                                    Margin="12"
+                                                    Stretch="Uniform" />
+                                                <Canvas
+                                                    x:Name="BrushCursorCanvas"
+                                                    IsHitTestVisible="False">
+                                                    <Ellipse
+                                                        x:Name="BrushCursorEllipse"
+                                                        Fill="#22FFFFFF"
+                                                        Stroke="#FF22C55E"
+                                                        StrokeThickness="2"
+                                                        Visibility="Collapsed" />
+                                                </Canvas>
+                                            </Grid>
+                                        </ScrollViewer>
                                     </Grid>
                                 </Border>
 
@@ -600,66 +676,221 @@
                                 </Border>
                             </Grid>
 
-                            <!-- Stage Footer Controls -->
+                            <!-- Stage Footer Controls (Mask Brush + View/Backdrop + Telemetry) -->
                             <Border
                                 Grid.Row="2"
                                 Padding="14,10"
                                 BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
                                 BorderThickness="0,1,0,0">
-                                <Grid>
-                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <TextBlock
-                                            VerticalAlignment="Center"
-                                            FontSize="12"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="View:" />
-                                        <ComboBox
-                                            x:Name="PreviewViewModeCombo"
-                                            Width="150"
-                                            SelectedIndex="0"
-                                            SelectionChanged="PreviewViewModeCombo_SelectionChanged">
-                                            <ComboBoxItem Content="Cutout / Active" Tag="cutout" />
-                                            <ComboBoxItem Content="Original" Tag="original" />
-                                            <ComboBoxItem Content="Side-by-Side" Tag="split" />
-                                        </ComboBox>
+                                <StackPanel Spacing="10">
+                                    <!-- Mask Add / Remove Brush Toolbar -->
+                                    <Grid
+                                        x:Name="MaskBrushToolbar"
+                                        ColumnSpacing="10"
+                                        Visibility="Collapsed">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
 
-                                        <TextBlock
-                                            Margin="12,0,0,0"
-                                            VerticalAlignment="Center"
-                                            FontSize="12"
-                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                            Text="Backdrop:" />
-                                        <ComboBox
-                                            x:Name="BackdropCombo"
-                                            Width="145"
-                                            SelectedIndex="0"
-                                            SelectionChanged="BackdropCombo_SelectionChanged">
-                                            <ComboBoxItem Content="Checkerboard" Tag="checker" />
-                                            <ComboBoxItem Content="Dark" Tag="dark" />
-                                            <ComboBoxItem Content="White" Tag="white" />
-                                            <ComboBoxItem Content="Teal Screen" Tag="teal" />
-                                            <ComboBoxItem Content="Custom Image" Tag="custom" />
-                                        </ComboBox>
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                Text="Mask Brush:" />
+                                            <ToggleButton
+                                                x:Name="AddMaskBrushToggle"
+                                                Checked="AddMaskBrushToggle_Checked"
+                                                Unchecked="BrushToggle_Unchecked"
+                                                ToolTipService.ToolTip="Paint to restore / add foreground mask">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <Ellipse Width="9" Height="9" Fill="#22C55E" />
+                                                    <TextBlock FontSize="12" Text="Add Mask" />
+                                                </StackPanel>
+                                            </ToggleButton>
 
-                                        <Button
-                                            x:Name="ImportBackgroundButton"
-                                            Click="ImportBackgroundButton_Click"
-                                            ToolTipService.ToolTip="Import a custom background image from your device">
-                                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                                <FontIcon FontSize="13" Glyph="&#xE91B;" />
-                                                <TextBlock FontSize="12" Text="Import BG" />
+                                            <ToggleButton
+                                                x:Name="RemoveMaskBrushToggle"
+                                                Checked="RemoveMaskBrushToggle_Checked"
+                                                Unchecked="BrushToggle_Unchecked"
+                                                ToolTipService.ToolTip="Paint to erase / remove background mask">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <Ellipse Width="9" Height="9" Fill="#EF4444" />
+                                                    <TextBlock FontSize="12" Text="Remove Mask" />
+                                                </StackPanel>
+                                            </ToggleButton>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <TextBlock
+                                                    VerticalAlignment="Center"
+                                                    FontSize="11.5"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="Size:" />
+                                                <Slider
+                                                    x:Name="BrushSizeSlider"
+                                                    Width="110"
+                                                    Maximum="140"
+                                                    Minimum="6"
+                                                    ValueChanged="BrushSizeSlider_ValueChanged"
+                                                    Value="34" />
+                                                <TextBlock
+                                                    x:Name="BrushSizeValueText"
+                                                    Width="36"
+                                                    VerticalAlignment="Center"
+                                                    FontSize="11.5"
+                                                    Text="34px" />
                                             </StackPanel>
-                                        </Button>
-                                    </StackPanel>
 
-                                    <TextBlock
-                                        x:Name="InferenceTelemetryText"
-                                        HorizontalAlignment="Right"
-                                        VerticalAlignment="Center"
-                                        FontSize="12"
-                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                        Text="Ready" />
-                                </Grid>
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <TextBlock
+                                                    VerticalAlignment="Center"
+                                                    FontSize="11.5"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Text="Hardness:" />
+                                                <Slider
+                                                    x:Name="BrushHardnessSlider"
+                                                    Width="85"
+                                                    Maximum="100"
+                                                    Minimum="10"
+                                                    Value="75" />
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <Button
+                                                x:Name="UndoBrushButton"
+                                                Click="UndoBrushButton_Click"
+                                                IsEnabled="False"
+                                                ToolTipService.ToolTip="Undo last mask brush stroke">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <FontIcon FontSize="12" Glyph="&#xE7A7;" />
+                                                    <TextBlock FontSize="12" Text="Undo" />
+                                                </StackPanel>
+                                            </Button>
+
+                                            <Button
+                                                x:Name="ResetMaskButton"
+                                                Click="ResetMaskButton_Click"
+                                                ToolTipService.ToolTip="Reset mask back to the original AI cutout">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <FontIcon FontSize="12" Glyph="&#xE72C;" />
+                                                    <TextBlock FontSize="12" Text="Reset Mask" />
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <Grid ColumnSpacing="12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <TextBlock
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="View:" />
+                                            <ComboBox
+                                                x:Name="PreviewViewModeCombo"
+                                                Width="145"
+                                                SelectedIndex="0"
+                                                SelectionChanged="PreviewViewModeCombo_SelectionChanged">
+                                                <ComboBoxItem Content="Cutout / Active" Tag="cutout" />
+                                                <ComboBoxItem Content="Original" Tag="original" />
+                                                <ComboBoxItem Content="Side-by-Side" Tag="split" />
+                                            </ComboBox>
+
+                                            <TextBlock
+                                                Margin="8,0,0,0"
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="Backdrop:" />
+                                            <ComboBox
+                                                x:Name="BackdropCombo"
+                                                Width="140"
+                                                SelectedIndex="0"
+                                                SelectionChanged="BackdropCombo_SelectionChanged">
+                                                <ComboBoxItem Content="Checkerboard" Tag="checker" />
+                                                <ComboBoxItem Content="Dark" Tag="dark" />
+                                                <ComboBoxItem Content="White" Tag="white" />
+                                                <ComboBoxItem Content="Teal Screen" Tag="teal" />
+                                                <ComboBoxItem Content="Custom Image" Tag="custom" />
+                                            </ComboBox>
+
+                                            <Button
+                                                x:Name="ImportBackgroundButton"
+                                                Click="ImportBackgroundButton_Click"
+                                                ToolTipService.ToolTip="Import a custom background image from your device">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon FontSize="13" Glyph="&#xE91B;" />
+                                                    <TextBlock FontSize="12" Text="Import BG" />
+                                                </StackPanel>
+                                            </Button>
+                                        </StackPanel>
+
+                                        <!-- Zoom Controls (work with Mask Brush & Preview) -->
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                            <TextBlock
+                                                Margin="0,0,4,0"
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Text="Zoom:" />
+                                            <Button
+                                                x:Name="ZoomOutButton"
+                                                Padding="8,5"
+                                                Click="ZoomOutButton_Click"
+                                                ToolTipService.ToolTip="Zoom out (or Ctrl + Mouse Wheel)">
+                                                <FontIcon FontSize="12" Glyph="&#xE71F;" />
+                                            </Button>
+                                            <TextBlock
+                                                x:Name="ZoomLevelText"
+                                                Width="44"
+                                                VerticalAlignment="Center"
+                                                FontSize="12"
+                                                FontWeight="SemiBold"
+                                                Text="100%"
+                                                TextAlignment="Center" />
+                                            <Button
+                                                x:Name="ZoomInButton"
+                                                Padding="8,5"
+                                                Click="ZoomInButton_Click"
+                                                ToolTipService.ToolTip="Zoom in to paint fine mask details (or Ctrl + Mouse Wheel)">
+                                                <FontIcon FontSize="12" Glyph="&#xE8A3;" />
+                                            </Button>
+                                            <Button
+                                                x:Name="ZoomResetButton"
+                                                Padding="8,5"
+                                                Click="ZoomResetButton_Click"
+                                                ToolTipService.ToolTip="Reset zoom to 100% Fit">
+                                                <TextBlock FontSize="11.5" Text="Fit" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Dedicated New Line for Metadata & Timing -->
+                                    <Border
+                                        x:Name="MetadataBanner"
+                                        Padding="10,6"
+                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                        CornerRadius="6"
+                                        Visibility="Collapsed">
+                                        <TextBlock
+                                            x:Name="InferenceTelemetryText"
+                                            FontSize="12"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            IsTextSelectionEnabled="True"
+                                            Text="Ready"
+                                            TextWrapping="Wrap" />
+                                    </Border>
+                                </StackPanel>
                             </Border>
                         </Grid>
                     </Border>
@@ -920,7 +1151,7 @@
                                 x:Name="CustomAppsPlaceholderText"
                                 FontSize="14"
                                 Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                                Text="Opening Gmail in Google Chrome inside this tab…" />
+                                Text="Opening Zoho Mail in Google Chrome inside this tab…" />
                         </StackPanel>
 
                         <controls:ExternalWindowHost
@@ -929,6 +1160,537 @@
                             HorizontalAlignment="Stretch"
                             VerticalAlignment="Stretch" />
                     </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ============================================================ -->
+            <!-- TAB 4: PRINTER INFO (Native Windows Spooler Dashboard)       -->
+            <!-- ============================================================ -->
+            <Grid
+                x:Name="PrinterInfoTabPanel"
+                Padding="16,12,16,16"
+                RowSpacing="12"
+                Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border
+                    Grid.Row="0"
+                    Padding="14,10"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock
+                                FontSize="15"
+                                FontWeight="SemiBold"
+                                Text="Installed Printers &amp; Queue Status" />
+                            <TextBlock
+                                x:Name="PrinterSummaryText"
+                                FontSize="11.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Checking local and network printers…" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                            <Button
+                                x:Name="RefreshPrintersButton"
+                                Click="RefreshPrintersButton_Click"
+                                Style="{ThemeResource AccentButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                                    <TextBlock Text="Refresh Printers" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button
+                                Click="OpenWindowsPrinterSettingsButton_Click"
+                                ToolTipService.ToolTip="Open Windows Printers &amp; Scanners settings">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE713;" />
+                                    <TextBlock Text="Windows Printer Settings" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border
+                    Grid.Row="1"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <ScrollViewer Padding="14">
+                        <ItemsControl x:Name="PrintersListControl">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="10" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="services:PrinterInfoItem" xmlns:services="using:testing_in_app.Services">
+                                    <Border
+                                        Padding="14,12"
+                                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8">
+                                        <Grid ColumnSpacing="14">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+
+                                            <FontIcon
+                                                Grid.Column="0"
+                                                VerticalAlignment="Center"
+                                                FontSize="26"
+                                                Glyph="&#xE749;" />
+
+                                            <StackPanel Grid.Column="1" Spacing="4">
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <TextBlock
+                                                        FontSize="14.5"
+                                                        FontWeight="SemiBold"
+                                                        Text="{x:Bind Name}" />
+                                                    <Border
+                                                        Padding="6,2"
+                                                        Background="#CC107C10"
+                                                        CornerRadius="4"
+                                                        Visibility="{x:Bind IsDefault}">
+                                                        <TextBlock FontSize="10.5" FontWeight="SemiBold" Foreground="White" Text="Default" />
+                                                    </Border>
+                                                    <Border
+                                                        Padding="6,2"
+                                                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                        CornerRadius="4">
+                                                        <TextBlock FontSize="10.5" FontWeight="SemiBold" Text="{x:Bind StatusText}" />
+                                                    </Border>
+                                                </StackPanel>
+
+                                                <TextBlock
+                                                    FontSize="12"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                    <Run Text="Driver: " /><Run Text="{x:Bind DriverName}" />
+                                                    <Run Text="   •   Port: " /><Run Text="{x:Bind PortName}" />
+                                                    <Run Text="   •   Location: " /><Run Text="{x:Bind Location}" />
+                                                </TextBlock>
+
+                                                <TextBlock
+                                                    FontSize="11.5"
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                    <Run Text="Queued Jobs: " /><Run Text="{x:Bind JobsCount}" />
+                                                    <Run Text="   •   Share: " /><Run Text="{x:Bind ShareName}" />
+                                                </TextBlock>
+                                            </StackPanel>
+
+                                            <Button
+                                                Grid.Column="2"
+                                                VerticalAlignment="Center"
+                                                Click="OpenPrinterPropertiesButton_Click"
+                                                Tag="{x:Bind Name}">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <FontIcon FontSize="13" Glyph="&#xE713;" />
+                                                    <TextBlock Text="Properties" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+
+            <!-- ============================================================ -->
+            <!-- TAB 5: EXCEL (Embedded Microsoft Excel)                      -->
+            <!-- ============================================================ -->
+            <Grid
+                x:Name="ExcelTabPanel"
+                Padding="16,12,16,16"
+                RowSpacing="10"
+                Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border
+                    Grid.Row="0"
+                    Padding="14,10"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock FontSize="14" FontWeight="SemiBold" Text="Microsoft Excel" />
+                            <TextBlock
+                                x:Name="ExcelStatusText"
+                                FontSize="11.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Click New Workbook or Open File to embed Excel inside this tab"
+                                TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                            <Button
+                                Click="LaunchExcelBlankButton_Click"
+                                Style="{ThemeResource AccentButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE9F9;" />
+                                    <TextBlock Text="New / Focus Excel" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Click="OpenExcelFileButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE8E5;" />
+                                    <TextBlock Text="Open Workbook..." />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Click="CloseExcelButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE711;" />
+                                    <TextBlock Text="Close Excel" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border
+                    Grid.Row="1"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <Grid>
+                        <StackPanel
+                            x:Name="ExcelLoadingState"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="10">
+                            <ProgressRing Width="36" Height="36" IsActive="True" />
+                            <TextBlock
+                                x:Name="ExcelPlaceholderText"
+                                FontSize="14"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Opening Microsoft Excel inside this tab…" />
+                        </StackPanel>
+
+                        <controls:ExternalWindowHost
+                            x:Name="ExcelWindowHost"
+                            Margin="2"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ============================================================ -->
+            <!-- TAB 6: WORD (Embedded Microsoft Word)                        -->
+            <!-- ============================================================ -->
+            <Grid
+                x:Name="WordTabPanel"
+                Padding="16,12,16,16"
+                RowSpacing="10"
+                Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border
+                    Grid.Row="0"
+                    Padding="14,10"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock FontSize="14" FontWeight="SemiBold" Text="Microsoft Word" />
+                            <TextBlock
+                                x:Name="WordStatusText"
+                                FontSize="11.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Click New Document or Open File to embed Word inside this tab"
+                                TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                            <Button
+                                Click="LaunchWordBlankButton_Click"
+                                Style="{ThemeResource AccentButtonStyle}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE8A5;" />
+                                    <TextBlock Text="New / Focus Word" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Click="OpenWordFileButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE8E5;" />
+                                    <TextBlock Text="Open Document..." />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Click="CloseWordButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE711;" />
+                                    <TextBlock Text="Close Word" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border
+                    Grid.Row="1"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <Grid>
+                        <StackPanel
+                            x:Name="WordLoadingState"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center"
+                            Spacing="10">
+                            <ProgressRing Width="36" Height="36" IsActive="True" />
+                            <TextBlock
+                                x:Name="WordPlaceholderText"
+                                FontSize="14"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Opening Microsoft Word inside this tab…" />
+                        </StackPanel>
+
+                        <controls:ExternalWindowHost
+                            x:Name="WordWindowHost"
+                            Margin="2"
+                            HorizontalAlignment="Stretch"
+                            VerticalAlignment="Stretch" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- ============================================================ -->
+            <!-- TAB 7: MODELS (Browse / Download / GitHub Release Links)     -->
+            <!-- ============================================================ -->
+            <Grid
+                x:Name="ModelsTabPanel"
+                Padding="16,12,16,16"
+                RowSpacing="12"
+                Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Border
+                    Grid.Row="0"
+                    Padding="14,10"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <Grid ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                            <TextBlock FontSize="15" FontWeight="SemiBold" Text="ONNX Background Removal Models" />
+                            <TextBlock
+                                x:Name="ModelsDirectoryText"
+                                FontSize="11.5"
+                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                Text="Models folder: ..."
+                                TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                            <Button
+                                x:Name="DownloadAllMissingModelsButton"
+                                Click="DownloadAllMissingModelsButton_Click"
+                                Style="{ThemeResource AccentButtonStyle}"
+                                Visibility="Collapsed">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE896;" />
+                                    <TextBlock Text="Download All Missing" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Click="OpenModelsFolderButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE8B7;" />
+                                    <TextBlock Text="Open Models Folder" />
+                                </StackPanel>
+                            </Button>
+
+                            <Button Click="RefreshModelsTabButton_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <FontIcon FontSize="14" Glyph="&#xE72C;" />
+                                    <TextBlock Text="Refresh" />
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <InfoBar
+                    x:Name="ModelsFeedbackBar"
+                    Grid.Row="1"
+                    IsClosable="True"
+                    IsOpen="False" />
+
+                <Border
+                    Grid.Row="2"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8">
+                    <ScrollViewer Padding="14">
+                        <ItemsControl x:Name="ModelsCatalogControl">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="12" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="models:ModelCatalogItem">
+                                    <Border
+                                        Padding="14,12"
+                                        Background="{ThemeResource LayerFillColorDefaultBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8">
+                                        <Grid RowSpacing="8">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+
+                                            <Grid Grid.Row="0" ColumnSpacing="12">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+
+                                                <StackPanel Grid.Column="0" Spacing="3">
+                                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                                        <TextBlock FontSize="14.5" FontWeight="SemiBold" Text="{x:Bind DisplayName}" />
+                                                        <Border
+                                                            Padding="7,2"
+                                                            Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                                                            CornerRadius="4">
+                                                            <TextBlock FontSize="11" FontWeight="SemiBold" Text="{x:Bind StatusText, Mode=OneWay}" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock
+                                                        FontSize="12"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                        Text="{x:Bind Description}" />
+                                                    <TextBlock
+                                                        FontSize="11.5"
+                                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                                                        <Run Text="File: " /><Run Text="{x:Bind FileName}" />
+                                                        <Run Text="   •   Input: " /><Run Text="{x:Bind InputResolution}" />
+                                                        <Run Text="   •   Expected Size: " /><Run Text="{x:Bind ExpectedSizeText}" />
+                                                    </TextBlock>
+                                                </StackPanel>
+
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <!-- Only shown when model is NOT available locally -->
+                                                    <Button
+                                                        Click="DownloadSingleModelButton_Click"
+                                                        IsEnabled="{x:Bind CanDownload, Mode=OneWay}"
+                                                        Style="{ThemeResource AccentButtonStyle}"
+                                                        Tag="{x:Bind}"
+                                                        Visibility="{x:Bind ShowDownloadButton, Mode=OneWay}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <FontIcon FontSize="13" Glyph="&#xE896;" />
+                                                            <TextBlock Text="Download" />
+                                                        </StackPanel>
+                                                    </Button>
+
+                                                    <Button
+                                                        Click="BrowseImportModelButton_Click"
+                                                        IsEnabled="{x:Bind CanInteract, Mode=OneWay}"
+                                                        Tag="{x:Bind}"
+                                                        ToolTipService.ToolTip="Browse and import a local .onnx model file">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <FontIcon FontSize="13" Glyph="&#xE8E5;" />
+                                                            <TextBlock Text="Browse..." />
+                                                        </StackPanel>
+                                                    </Button>
+
+                                                    <Button
+                                                        Click="DeleteSingleModelButton_Click"
+                                                        IsEnabled="{x:Bind IsDownloaded, Mode=OneWay}"
+                                                        Tag="{x:Bind}"
+                                                        ToolTipService.ToolTip="Remove local ONNX file">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                                            <FontIcon FontSize="13" Glyph="&#xE74D;" />
+                                                            <TextBlock Text="Delete" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <TextBox
+                                                Grid.Row="1"
+                                                Header="Download URL (GitHub Releases / custom mirror)"
+                                                Text="{x:Bind DownloadUrl, Mode=TwoWay}" />
+
+                                            <ProgressBar
+                                                Grid.Row="2"
+                                                Maximum="100"
+                                                Minimum="0"
+                                                Visibility="{x:Bind IsBusy, Mode=OneWay}"
+                                                Value="{x:Bind DownloadProgress, Mode=OneWay}" />
+
+                                            <TextBlock
+                                                Grid.Row="3"
+                                                FontSize="12"
+                                                Foreground="#F87171"
+                                                Text="{x:Bind ErrorMessage, Mode=OneWay}"
+                                                TextWrapping="Wrap"
+                                                Visibility="{x:Bind HasError, Mode=OneWay}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                 </Border>
             </Grid>
         </Grid>

@@ -14,7 +14,7 @@ namespace testing_in_app.Configuration
     /// Free-form URL entry is intentionally disabled.
     ///
     /// HOW TO CHANGE OR ADD URLS:
-    ///   1. Edit the <c>Url</c> property of any entry below (e.g., change Gmail's URL).
+    ///   1. Edit the <c>Url</c> property of any entry below (e.g., Zoho Mail's URL).
     ///   2. Or add another <c>new HardcodedChromeApp("Title", "https://...", "\uE715")</c> entry.
     ///   3. Rebuild and run the app — the Custom Apps Chrome tab will load the first
     ///      URL automatically and only allow opening URLs defined in this list.
@@ -33,18 +33,14 @@ namespace testing_in_app.Configuration
         [
             // Default hardcoded URL opened inside the embedded Chrome tab:
             new HardcodedChromeApp(
-                Name: "Gmail",
-                Url: "https://mail.google.com",
+                Name: "Zoho Mail",
+                Url: "https://mail.zoho.com",
                 IconGlyph: "\uE715"),
 
             // To allow additional hardcoded URLs in the Chrome tab, uncomment or add entries here:
             // new HardcodedChromeApp(
-            //     Name: "Google Calendar",
-            //     Url: "https://calendar.google.com",
-            //     IconGlyph: "\uE787"),
-            // new HardcodedChromeApp(
-            //     Name: "Google Drive",
-            //     Url: "https://drive.google.com",
+            //     Name: "Zoho WorkDrive",
+            //     Url: "https://workdrive.zoho.com",
             //     IconGlyph: "\uE753"),
         ];
 

@@ -1,3 +1,4 @@
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 
 // To learn more about WinUI, the WinUI project structure,
@@ -21,6 +22,10 @@ namespace testing_in_app
 
             AppWindow.SetIcon("Assets/AppIcon.ico");
             AppWindow.Resize(new Windows.Graphics.SizeInt32(1420, 880));
+            if (AppWindow.Presenter is OverlappedPresenter presenter)
+            {
+                presenter.Maximize();
+            }
 
             // Navigate the root frame to the main page on startup.
             RootFrame.Navigate(typeof(MainPage));

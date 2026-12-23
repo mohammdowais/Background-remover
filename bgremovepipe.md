@@ -359,6 +359,25 @@ See [FastForegroundEstimator.cs](file:///d:/owais/freelance/ipics-image-search/c
   - For a custom imported background image, compute **cover (`UniformToFill`)** scaling (`bgScale = Max(W / bgW, H / bgH)`), bilinearly sample the background pixel, and alpha-blend: `out = fg * (a / 255f) + bg * (1 - a / 255f)` with `alpha = 255`.
   - Encode with `BitmapEncoder.JpegEncoderId` for `.jpg`/`.jpeg` or `BitmapEncoder.PngEncoderId` for `.png`.
 
+### Step 8: Interactive Add / Remove Mask Brush (Non-Destructive)
+To let users restore missed subject regions (**Add Mask**) or erase unwanted remnants (**Remove Mask**) at full image resolution:
+
+1. **Preserve Source Pixels & Original AI Mask**: Store `SourceBgraStraightPixels` (original decoded RGB) and `OriginalAlphaMask` on `BackgroundRemovalResult` so erased pixels (`alpha = 0`) can regain their original RGB when painted back with **Add Mask**, and **Reset Mask** can revert to the unmodified AI mask.
+2. **Map Pointer Coordinates Under `Stretch="Uniform"`**:
+```csharp
+double scale = Math.Min(boxW / imgW, boxH / imgH);
+double offsetX = (boxW - imgW * scale) * 0.5;
+double offsetY = (boxH - imgH * scale) * 0.5;
+double imgX = (pointerPt.X - offsetX) / scale;
+double imgY = (pointerPt.Y - offsetY) / scale;
+double radiusPx = (brushDiameterDip * 0.5) / scale;
+```
+3. **Continuous Capsule-Segment Painting & Smoothstep Hardness**: Evaluate minimum distance to the stroke segment `(x0, y0) -> (x1, y1)` once per pixel in parallel across dirty rows and apply smoothstep falloff from `radiusPx * hardness` to `radiusPx`.
+4. **Dirty-Row `WriteableBitmap` Updates & Debounced Commit**: Throttle `PointerMoved` strokes to ~16ms, upload only the modified horizontal scanline band (`PushPremulRowsToBitmap(minY, maxY)` + `Invalidate()`), and debounce disk PNG commits by 300ms after `PointerReleased` (`MaskBrushEditor.cs`). Keep `Padding="0"` on the pointer-capture container (`Margin="12"` on `PreviewImage`) so the cursor ellipse (`BrushCursorCanvas`) and painted pixels align exactly across all brush sizes and zoom factors (`1.0x–8.0x`).
+
+### Step 9: Metadata Strip Stamping (`MetadataOverlayRenderer`)
+When **Print Metadata** is enabled, `MetadataOverlayRenderer.AppendMetadataStrip` appends a dark `#141418` footer strip below the exported image using Win32 GDI (`CreateDIBSection` + `DrawTextW` with `Segoe UI`) recording `Pipeline`, `Time Taken` (total + per-stage), `DirectML GPU: Enabled/Disabled`, `Refine Edge Colors: Enabled/Disabled`, dimensions, and timestamp so saved outputs can be compared side-by-side.
+
 ---
 
 ## 5. Checklist for Re-Implementing in Another App
@@ -369,3 +388,4 @@ See [FastForegroundEstimator.cs](file:///d:/owais/freelance/ipics-image-search/c
 4. Always handle `TensorElementType.Float16` output tensors (`BEN2_Base.onnx`).
 5. Decode source images with `ExifOrientationMode.RespectExifOrientation` and `BitmapAlphaMode.Straight`.
 6. Upsample alpha mattes in `float32` before fusion and run `FastForegroundEstimator` before saving or compositing.
+7. Retain `SourceBgraStraightPixels` and `OriginalAlphaMask` to support non-destructive Add/Remove Mask brushing, Undo, and Reset.

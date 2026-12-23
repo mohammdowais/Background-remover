@@ -171,6 +171,7 @@ namespace testing_in_app.Services
                 {
                     alphaMask[i] = resultStraightBgra[i * 4 + 3];
                 });
+                var originalMaskCopy = (byte[])alphaMask.Clone();
 
                 var previewBmp = CreatePremultipliedSoftwareBitmap(resultStraightBgra, origW, origH);
                 var previewSource = new SoftwareBitmapSource();
@@ -182,11 +183,15 @@ namespace testing_in_app.Services
                 return new BackgroundRemovalResult(
                     BgraStraightPixels: resultStraightBgra,
                     AlphaMask: alphaMask,
+                    SourceBgraStraightPixels: origPixelsStraight,
+                    OriginalAlphaMask: originalMaskCopy,
                     Width: origW,
                     Height: origH,
                     PreviewSource: previewSource,
                     ExecutionProvider: providerUsed,
                     ModelSummary: modelSummary,
+                    DirectMlRequested: useGpu,
+                    RefineEdgesEnabled: refineForegroundColors,
                     Elapsed: sw.Elapsed,
                     BiRefNetElapsed: birefElapsed,
                     Ben2Elapsed: ben2Elapsed,
@@ -198,18 +203,31 @@ namespace testing_in_app.Services
             }
         }
 
-        public static async Task SaveCutoutPngAsync(BackgroundRemovalResult result, string outputPath)
+        public static async Task SaveCutoutPngAsync(
+            BackgroundRemovalResult result,
+            string outputPath,
+            bool includeMetadataStrip = false)
         {
             var dir = Path.GetDirectoryName(outputPath);
             if (!string.IsNullOrEmpty(dir))
                 Directory.CreateDirectory(dir);
 
+            byte[] pixels = result.BgraStraightPixels;
+            int w = result.Width;
+            int h = result.Height;
+
+            if (includeMetadataStrip)
+            {
+                (pixels, w, h) = await Task.Run(() =>
+                    MetadataOverlayRenderer.AppendMetadataStrip(pixels, w, h, result, "Transparent"));
+            }
+
             var bmp = new SoftwareBitmap(
                 BitmapPixelFormat.Bgra8,
-                result.Width,
-                result.Height,
+                w,
+                h,
                 BitmapAlphaMode.Straight);
-            bmp.CopyFromBuffer(result.BgraStraightPixels.AsBuffer());
+            bmp.CopyFromBuffer(pixels.AsBuffer());
 
             await using var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true);
             var ras = fs.AsRandomAccessStream();
@@ -222,7 +240,8 @@ namespace testing_in_app.Services
             BackgroundRemovalResult result,
             string outputPath,
             BackdropKind backdrop,
-            CustomBackgroundData? customBg = null)
+            CustomBackgroundData? customBg = null,
+            bool includeMetadataStrip = false)
         {
             var dir = Path.GetDirectoryName(outputPath);
             if (!string.IsNullOrEmpty(dir))
@@ -337,10 +356,21 @@ namespace testing_in_app.Services
                 return dst;
             });
 
+            int finalW = w;
+            int finalH = h;
+            if (includeMetadataStrip)
+            {
+                string bgLabel = backdrop == BackdropKind.CustomImage && customBg is not null
+                    ? $"Custom ({customBg.FileName})"
+                    : backdrop.ToString();
+                (composited, finalW, finalH) = await Task.Run(() =>
+                    MetadataOverlayRenderer.AppendMetadataStrip(composited, w, h, result, bgLabel));
+            }
+
             var bmp = new SoftwareBitmap(
                 BitmapPixelFormat.Bgra8,
-                w,
-                h,
+                finalW,
+                finalH,
                 BitmapAlphaMode.Premultiplied);
             bmp.CopyFromBuffer(composited.AsBuffer());
 
@@ -800,7 +830,7 @@ namespace testing_in_app.Services
             return (pixels, w, h);
         }
 
-        private static SoftwareBitmap CreatePremultipliedSoftwareBitmap(byte[] straightBgra, int width, int height)
+        public static SoftwareBitmap CreatePremultipliedSoftwareBitmap(byte[] straightBgra, int width, int height)
         {
             var premul = new byte[straightBgra.Length];
             Parallel.For(0, width * height, i =>

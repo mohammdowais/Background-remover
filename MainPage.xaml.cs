@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
@@ -9,6 +10,7 @@ using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using testing_in_app.Configuration;
@@ -16,6 +18,7 @@ using testing_in_app.Models;
 using testing_in_app.Services;
 using Windows.Storage;
 using Windows.Storage.Pickers;
+using Windows.System;
 using Windows.UI;
 using WinRT.Interop;
 
@@ -29,9 +32,12 @@ namespace testing_in_app
         };
 
         private readonly ObservableCollection<PhotoItem> _photos = [];
+        private readonly ObservableCollection<ModelCatalogItem> _modelItems = [];
         private readonly BackgroundRemovalService _bgService = new();
         private readonly ModelDownloadService _downloadService = new();
         private readonly ChromeHostService _chromeHostService = new();
+        private readonly OfficeHostService _excelHostService = new(OfficeAppKind.Excel);
+        private readonly OfficeHostService _wordHostService = new(OfficeAppKind.Word);
         private readonly Dictionary<string, BackgroundRemovalResult> _cutoutCache = new(StringComparer.OrdinalIgnoreCase);
 
         private string? _currentFolderPath;
@@ -41,10 +47,24 @@ namespace testing_in_app
         private BackgroundRemovalResult? _selectedCutoutResult;
         private CustomBackgroundData? _customBackgroundData;
         private BitmapImage? _customBackgroundBitmap;
+        private MaskBrushEditor? _activeBrushEditor;
+        private bool _isBrushing;
+        private bool _isPanning;
+        private Windows.Foundation.Point _lastBrushImgPoint;
+        private Windows.Foundation.Point? _lastCursorDipPoint;
+        private Windows.Foundation.Point? _pendingBrushDipPoint;
+        private long _lastPaintTickMs;
+        private Windows.Foundation.Point _panStartPoint;
+        private double _panStartHOffset;
+        private double _panStartVOffset;
         private CancellationTokenSource? _folderLoadCts;
         private CancellationTokenSource? _inferenceCts;
+        private CancellationTokenSource? _brushCommitDebounceCts;
         private WriteableBitmap? _checkerboardBitmap;
         private bool _chromeInitialized;
+        private bool _printersLoaded;
+        private bool _excelInitialized;
+        private bool _wordInitialized;
 
         public MainPage()
         {
@@ -54,6 +74,12 @@ namespace testing_in_app
             ModeComboBox.ItemsSource = ModelCatalog.ModeOptions;
             ModeComboBox.SelectedIndex = 0;
             HardcodedAppsButtons.ItemsSource = CustomAppsConfig.AllowedApps;
+
+            foreach (var def in ModelCatalog.AllModels)
+            {
+                _modelItems.Add(new ModelCatalogItem(def));
+            }
+            ModelsCatalogControl.ItemsSource = _modelItems;
 
             BuildCheckerboardBackdrop();
             UpdateBackdropVisuals();
@@ -67,6 +93,8 @@ namespace testing_in_app
             {
                 PhotoWindowHost.InitializeOwner(win);
                 ChromeWindowHost.InitializeOwner(win);
+                ExcelWindowHost.InitializeOwner(win);
+                WordWindowHost.InitializeOwner(win);
             }
 
             PhotoWindowHost.HostedWindowClosed += (_, _) =>
@@ -82,24 +110,46 @@ namespace testing_in_app
             {
                 _chromeInitialized = false;
                 CustomAppsLoadingState.Visibility = Visibility.Visible;
-                CustomAppsPlaceholderText.Text = "Chrome closed. Click a hardcoded app button above (e.g., Gmail) to reopen.";
+                CustomAppsPlaceholderText.Text = "Chrome closed. Click a hardcoded app button above (e.g., Zoho Mail) to reopen.";
                 CustomAppsStatusText.Text = "Chrome closed";
             };
 
+            ExcelWindowHost.HostedWindowClosed += (_, _) =>
+            {
+                _excelInitialized = false;
+                ExcelLoadingState.Visibility = Visibility.Visible;
+                ExcelPlaceholderText.Text = "Excel closed. Click New / Focus Excel or Open Workbook to reopen.";
+                ExcelStatusText.Text = "Excel closed";
+            };
+
+            WordWindowHost.HostedWindowClosed += (_, _) =>
+            {
+                _wordInitialized = false;
+                WordLoadingState.Visibility = Visibility.Visible;
+                WordPlaceholderText.Text = "Word closed. Click New / Focus Word or Open Document to reopen.";
+                WordStatusText.Text = "Word closed";
+            };
+
             RefreshModelAvailabilityStatus();
+            RefreshModelsCatalogUi();
         }
 
         private void MainPage_Unloaded(object sender, RoutedEventArgs e)
         {
             _folderLoadCts?.Cancel();
             _inferenceCts?.Cancel();
+            _brushCommitDebounceCts?.Cancel();
             PhotoWindowHost.Detach(closeHostedWindow: true);
             ChromeWindowHost.Detach(closeHostedWindow: true);
+            ExcelWindowHost.Detach(closeHostedWindow: true);
+            WordWindowHost.Detach(closeHostedWindow: true);
             _chromeHostService.Dispose();
+            _excelHostService.Dispose();
+            _wordHostService.Dispose();
             _bgService.Dispose();
         }
 
-        #region Tab Switching & External Window Hosting (Photo PiP & Custom Apps Chrome)
+        #region Tab Switching & External Window Hosting (Photo, Chrome, PrinterInfo, Excel, Word, Models)
 
         private async void MainTabBar_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
         {
@@ -110,19 +160,45 @@ namespace testing_in_app
             bool isMyApp = ReferenceEquals(selectedTab, MyAppTabItem);
             bool isPhotoTab = ReferenceEquals(selectedTab, PhotoTabItem);
             bool isCustomAppsTab = ReferenceEquals(selectedTab, CustomAppsTabItem);
+            bool isPrinterTab = ReferenceEquals(selectedTab, PrinterInfoTabItem);
+            bool isExcelTab = ReferenceEquals(selectedTab, ExcelTabItem);
+            bool isWordTab = ReferenceEquals(selectedTab, WordTabItem);
+            bool isModelsTab = ReferenceEquals(selectedTab, ModelsTabItem);
 
             MyAppTabPanel.Visibility = isMyApp ? Visibility.Visible : Visibility.Collapsed;
             PhotoTabPanel.Visibility = isPhotoTab ? Visibility.Visible : Visibility.Collapsed;
             CustomAppsTabPanel.Visibility = isCustomAppsTab ? Visibility.Visible : Visibility.Collapsed;
+            PrinterInfoTabPanel.Visibility = isPrinterTab ? Visibility.Visible : Visibility.Collapsed;
+            ExcelTabPanel.Visibility = isExcelTab ? Visibility.Visible : Visibility.Collapsed;
+            WordTabPanel.Visibility = isWordTab ? Visibility.Visible : Visibility.Collapsed;
+            ModelsTabPanel.Visibility = isModelsTab ? Visibility.Visible : Visibility.Collapsed;
 
             UpdateLayout();
 
             PhotoWindowHost.SetTabActive(isPhotoTab);
             ChromeWindowHost.SetTabActive(isCustomAppsTab);
+            ExcelWindowHost.SetTabActive(isExcelTab);
+            WordWindowHost.SetTabActive(isWordTab);
 
             if (isCustomAppsTab && !_chromeInitialized)
             {
                 await LaunchHardcodedAppInChromeAsync(CustomAppsConfig.DefaultApp);
+            }
+            else if (isPrinterTab && !_printersLoaded)
+            {
+                await RefreshPrintersAsync();
+            }
+            else if (isExcelTab && !_excelInitialized)
+            {
+                await LaunchExcelAsync(null);
+            }
+            else if (isWordTab && !_wordInitialized)
+            {
+                await LaunchWordAsync(null);
+            }
+            else if (isModelsTab)
+            {
+                RefreshModelsCatalogUi();
             }
         }
 
@@ -441,6 +517,9 @@ namespace testing_in_app
                 _selectedOriginalImage = bmp;
 
                 _cutoutCache.TryGetValue(_selectedPhoto.FilePath, out _selectedCutoutResult);
+                _activeBrushEditor = null;
+                DeactivateBrushToggles();
+                PreviewScrollViewer.ChangeView(0, 0, 1.0f, disableAnimation: true);
                 UpdateSelectedStageUi();
             }
             catch (Exception ex)
@@ -466,6 +545,9 @@ namespace testing_in_app
                 SaveWithBgButton.IsEnabled = false;
                 OpenCutoutInPhotosButton.IsEnabled = false;
                 ElapsedTimeBadge.Visibility = Visibility.Collapsed;
+                MaskBrushToolbar.Visibility = Visibility.Collapsed;
+                BrushCursorEllipse.Visibility = Visibility.Collapsed;
+                UpdateMetadataDisplay();
                 return;
             }
 
@@ -479,18 +561,19 @@ namespace testing_in_app
             SaveCutoutButton.IsEnabled = hasCutoutResult;
             SaveWithBgButton.IsEnabled = hasCutoutResult;
             OpenCutoutInPhotosButton.IsEnabled = hasCutoutResult || _selectedPhoto.HasCutout;
+            MaskBrushToolbar.Visibility = hasCutoutResult ? Visibility.Visible : Visibility.Collapsed;
+            UndoBrushButton.IsEnabled = _activeBrushEditor?.CanUndo ?? false;
 
             if (hasCutoutResult)
             {
                 ElapsedTimeText.Text = $"{_selectedCutoutResult!.Elapsed.TotalSeconds:F2}s";
                 ElapsedTimeBadge.Visibility = Visibility.Visible;
-                InferenceTelemetryText.Text = FormatTelemetry(_selectedCutoutResult);
             }
             else
             {
                 ElapsedTimeBadge.Visibility = Visibility.Collapsed;
-                InferenceTelemetryText.Text = "Ready";
             }
+            UpdateMetadataDisplay();
 
             string viewTag = (PreviewViewModeCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "cutout";
 
@@ -500,16 +583,30 @@ namespace testing_in_app
                 SideBySideContainer.Visibility = Visibility.Visible;
                 OriginalCompareImage.Source = _selectedOriginalImage;
                 CutoutCompareImage.Source = _selectedCutoutResult!.PreviewSource;
+                BrushCursorEllipse.Visibility = Visibility.Collapsed;
             }
             else
             {
                 SideBySideContainer.Visibility = Visibility.Collapsed;
                 SinglePreviewContainer.Visibility = Visibility.Visible;
 
+                if (PreviewScrollViewer.ViewportWidth > 32 && PreviewScrollViewer.ViewportHeight > 32)
+                {
+                    BrushSurfaceGrid.Width = PreviewScrollViewer.ViewportWidth;
+                    BrushSurfaceGrid.Height = PreviewScrollViewer.ViewportHeight;
+                }
+
                 bool showingCutout = viewTag != "original" && hasCutoutResult;
-                PreviewImage.Source = showingCutout
-                    ? _selectedCutoutResult!.PreviewSource
-                    : _selectedOriginalImage;
+                if (showingCutout && IsBrushActive && _activeBrushEditor is not null)
+                {
+                    PreviewImage.Source = _activeBrushEditor.LivePreviewBitmap;
+                }
+                else
+                {
+                    PreviewImage.Source = showingCutout
+                        ? _selectedCutoutResult!.PreviewSource
+                        : _selectedOriginalImage;
+                }
 
                 UpdateBackdropVisibility(showingCutout);
             }
@@ -779,12 +876,15 @@ namespace testing_in_app
                 _cutoutCache[target.FilePath] = result;
 
                 string autoSavePath = GetDefaultCutoutPath(target.FilePath);
-                await BackgroundRemovalService.SaveCutoutPngAsync(result, autoSavePath);
+                bool printMeta = ShowMetadataCheckBox.IsChecked ?? true;
+                await BackgroundRemovalService.SaveCutoutPngAsync(result, autoSavePath, includeMetadataStrip: printMeta);
                 target.CutoutPath = autoSavePath;
 
                 if (_selectedPhoto == target)
                 {
                     _selectedCutoutResult = result;
+                    _activeBrushEditor = null;
+                    DeactivateBrushToggles();
                     if (((PreviewViewModeCombo.SelectedItem as ComboBoxItem)?.Tag as string) == "original")
                     {
                         PreviewViewModeCombo.SelectedIndex = 0;
@@ -851,7 +951,8 @@ namespace testing_in_app
 
                     _cutoutCache[item.FilePath] = result;
                     string outPath = GetDefaultCutoutPath(item.FilePath);
-                    await BackgroundRemovalService.SaveCutoutPngAsync(result, outPath);
+                    bool printMeta = ShowMetadataCheckBox.IsChecked ?? true;
+                    await BackgroundRemovalService.SaveCutoutPngAsync(result, outPath, includeMetadataStrip: printMeta);
                     item.CutoutPath = outPath;
                     completed++;
 
@@ -904,10 +1005,13 @@ namespace testing_in_app
             if (file is null)
                 return;
 
-            await BackgroundRemovalService.SaveCutoutPngAsync(_selectedCutoutResult, file.Path);
+            bool printMeta = ShowMetadataCheckBox.IsChecked ?? true;
+            await BackgroundRemovalService.SaveCutoutPngAsync(_selectedCutoutResult, file.Path, includeMetadataStrip: printMeta);
             _selectedPhoto.CutoutPath = file.Path;
             OpenCutoutInPhotosButton.IsEnabled = true;
-            GlobalStatusText.Text = $"Saved transparent cutout PNG to {file.Path}";
+            GlobalStatusText.Text = printMeta
+                ? $"Saved transparent cutout PNG with metadata to {file.Path}"
+                : $"Saved transparent cutout PNG to {file.Path}";
         }
 
         private async void SaveWithBgButton_Click(object sender, RoutedEventArgs e)
@@ -949,24 +1053,793 @@ namespace testing_in_app
             if (file is null)
                 return;
 
+            bool printMeta = ShowMetadataCheckBox.IsChecked ?? true;
             await BackgroundRemovalService.SaveCompositedImageAsync(
                 _selectedCutoutResult,
                 file.Path,
                 backdrop,
-                _customBackgroundData);
+                _customBackgroundData,
+                includeMetadataStrip: printMeta);
 
-            GlobalStatusText.Text = $"Saved image with {backdrop} background to {file.Path}";
+            GlobalStatusText.Text = printMeta
+                ? $"Saved image with {backdrop} background and metadata to {file.Path}"
+                : $"Saved image with {backdrop} background to {file.Path}";
+        }
+
+        private void ShowMetadataCheckBox_Changed(object sender, RoutedEventArgs e)
+        {
+            if (IsLoaded)
+                UpdateMetadataDisplay();
+        }
+
+        private void UpdateMetadataDisplay()
+        {
+            bool showMetadata = ShowMetadataCheckBox.IsChecked ?? true;
+            if (!showMetadata || _selectedCutoutResult is null)
+            {
+                MetadataBanner.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            MetadataBanner.Visibility = Visibility.Visible;
+            InferenceTelemetryText.Text = FormatTelemetry(_selectedCutoutResult);
         }
 
         private static string FormatTelemetry(BackgroundRemovalResult r)
         {
-            var parts = new List<string>();
-            if (r.BiRefNetElapsed is { } b) parts.Add($"BiRefNet {b.TotalSeconds:F2}s");
-            if (r.Ben2Elapsed is { } n) parts.Add($"BEN2 {n.TotalSeconds:F2}s");
-            if (r.PostprocessElapsed is { } p) parts.Add($"Refine {p.TotalSeconds:F2}s");
-            string breakdown = parts.Count > 0 ? $" ({string.Join(" + ", parts)})" : string.Empty;
-            return $"{r.ModelSummary} • {r.ExecutionProvider} • {r.Elapsed.TotalSeconds:F2}s{breakdown}";
+            var stageParts = new List<string>();
+            if (r.BiRefNetElapsed is { } b) stageParts.Add($"BiRefNet {b.TotalSeconds:F2}s");
+            if (r.Ben2Elapsed is { } n) stageParts.Add($"BEN2 {n.TotalSeconds:F2}s");
+            if (r.PostprocessElapsed is { } p) stageParts.Add($"Refine {p.TotalSeconds:F2}s");
+            string breakdown = stageParts.Count > 0 ? $" ({string.Join(" + ", stageParts)})" : string.Empty;
+
+            string dmlStatus = r.DirectMlRequested
+                ? $"DirectML GPU: Enabled ({r.ExecutionProvider})"
+                : $"DirectML GPU: Disabled ({r.ExecutionProvider})";
+            string refineStatus = r.RefineEdgesEnabled
+                ? "Refine Edge Colors: Enabled"
+                : "Refine Edge Colors: Disabled";
+
+            return $"Pipeline: {r.ModelSummary}   |   Time Taken: {r.Elapsed.TotalSeconds:F2}s{breakdown}   |   {dmlStatus}   |   {refineStatus}";
         }
+
+        #region Preview Zoom & Pan
+
+        private void PreviewScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (PreviewScrollViewer.ViewportWidth > 32 && PreviewScrollViewer.ViewportHeight > 32)
+            {
+                BrushSurfaceGrid.Width = PreviewScrollViewer.ViewportWidth;
+                BrushSurfaceGrid.Height = PreviewScrollViewer.ViewportHeight;
+            }
+        }
+
+        private void PreviewScrollViewer_ViewChanged(object sender, ScrollViewerViewChangedEventArgs e)
+        {
+            if (ZoomLevelText is not null)
+            {
+                ZoomLevelText.Text = $"{Math.Round(PreviewScrollViewer.ZoomFactor * 100)}%";
+            }
+            if (_lastCursorDipPoint is { } lastPt && IsBrushActive)
+            {
+                UpdateBrushCursorVisual(lastPt);
+            }
+        }
+
+        private void ZoomInButton_Click(object sender, RoutedEventArgs e) =>
+            SetZoomCentered(Math.Clamp(PreviewScrollViewer.ZoomFactor * 1.35f, 1.0f, 8.0f));
+
+        private void ZoomOutButton_Click(object sender, RoutedEventArgs e) =>
+            SetZoomCentered(Math.Clamp(PreviewScrollViewer.ZoomFactor / 1.35f, 1.0f, 8.0f));
+
+        private void ZoomResetButton_Click(object sender, RoutedEventArgs e) =>
+            PreviewScrollViewer.ChangeView(0, 0, 1.0f);
+
+        private void SetZoomCentered(float targetZoom)
+        {
+            float oldZoom = PreviewScrollViewer.ZoomFactor;
+            if (Math.Abs(targetZoom - oldZoom) < 0.01f)
+                return;
+
+            double vpW = PreviewScrollViewer.ViewportWidth;
+            double vpH = PreviewScrollViewer.ViewportHeight;
+            double centerX = (PreviewScrollViewer.HorizontalOffset + vpW * 0.5) / oldZoom;
+            double centerY = (PreviewScrollViewer.VerticalOffset + vpH * 0.5) / oldZoom;
+
+            double newH = Math.Max(0, centerX * targetZoom - vpW * 0.5);
+            double newV = Math.Max(0, centerY * targetZoom - vpH * 0.5);
+            PreviewScrollViewer.ChangeView(newH, newV, targetZoom);
+        }
+
+        private void BrushSurfaceGrid_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+        {
+            var point = e.GetCurrentPoint(PreviewScrollViewer);
+            int delta = point.Properties.MouseWheelDelta;
+            if (delta == 0)
+                return;
+
+            e.Handled = true;
+
+            float oldZoom = PreviewScrollViewer.ZoomFactor;
+            float factor = delta > 0 ? 1.2f : (1f / 1.2f);
+            float newZoom = Math.Clamp(oldZoom * factor, 1.0f, 8.0f);
+            if (Math.Abs(newZoom - oldZoom) < 0.01f)
+                return;
+
+            var cursorInViewport = point.Position;
+            double contentX = (PreviewScrollViewer.HorizontalOffset + cursorInViewport.X) / oldZoom;
+            double contentY = (PreviewScrollViewer.VerticalOffset + cursorInViewport.Y) / oldZoom;
+
+            double newH = Math.Max(0, contentX * newZoom - cursorInViewport.X);
+            double newV = Math.Max(0, contentY * newZoom - cursorInViewport.Y);
+            PreviewScrollViewer.ChangeView(newH, newV, newZoom, disableAnimation: true);
+        }
+
+        #endregion
+
+        #region Interactive Add / Remove Mask Brush
+
+        private bool IsBrushActive =>
+            (AddMaskBrushToggle.IsChecked ?? false) || (RemoveMaskBrushToggle.IsChecked ?? false);
+
+        private MaskBrushAction ActiveBrushAction =>
+            (AddMaskBrushToggle.IsChecked ?? false) ? MaskBrushAction.Add : MaskBrushAction.Remove;
+
+        private void DeactivateBrushToggles()
+        {
+            AddMaskBrushToggle.IsChecked = false;
+            RemoveMaskBrushToggle.IsChecked = false;
+            BrushCursorEllipse.Visibility = Visibility.Collapsed;
+        }
+
+        private void AddMaskBrushToggle_Checked(object sender, RoutedEventArgs e)
+        {
+            if (RemoveMaskBrushToggle.IsChecked ?? false)
+                RemoveMaskBrushToggle.IsChecked = false;
+
+            ActivateBrushEditor(MaskBrushAction.Add);
+        }
+
+        private void RemoveMaskBrushToggle_Checked(object sender, RoutedEventArgs e)
+        {
+            if (AddMaskBrushToggle.IsChecked ?? false)
+                AddMaskBrushToggle.IsChecked = false;
+
+            ActivateBrushEditor(MaskBrushAction.Remove);
+        }
+
+        private void BrushToggle_Unchecked(object sender, RoutedEventArgs e)
+        {
+            if (!IsBrushActive)
+            {
+                BrushCursorEllipse.Visibility = Visibility.Collapsed;
+                UpdateSelectedStageUi();
+            }
+        }
+
+        private void ActivateBrushEditor(MaskBrushAction action)
+        {
+            if (_selectedCutoutResult is null)
+                return;
+
+            _activeBrushEditor ??= new MaskBrushEditor(_selectedCutoutResult);
+
+            if (((PreviewViewModeCombo.SelectedItem as ComboBoxItem)?.Tag as string) != "cutout")
+            {
+                PreviewViewModeCombo.SelectedIndex = 0;
+            }
+
+            BrushCursorEllipse.Stroke = new SolidColorBrush(
+                action == MaskBrushAction.Add
+                    ? Color.FromArgb(255, 34, 197, 94)
+                    : Color.FromArgb(255, 239, 68, 68));
+
+            PreviewImage.Source = _activeBrushEditor.LivePreviewBitmap;
+            UndoBrushButton.IsEnabled = _activeBrushEditor.CanUndo;
+            GlobalStatusText.Text = action == MaskBrushAction.Add
+                ? "Add Mask brush active — drag to restore foreground, Mouse Wheel to zoom, Right-drag to pan."
+                : "Remove Mask brush active — drag to erase background, Mouse Wheel to zoom, Right-drag to pan.";
+        }
+
+        private void BrushSizeSlider_ValueChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+        {
+            if (BrushSizeValueText is not null)
+                BrushSizeValueText.Text = $"{(int)Math.Round(e.NewValue)}px";
+
+            if (_lastCursorDipPoint is { } lastPt && IsBrushActive)
+            {
+                UpdateBrushCursorVisual(lastPt);
+            }
+        }
+
+        private void BrushSurfaceGrid_PointerPressed(object sender, PointerRoutedEventArgs e)
+        {
+            var props = e.GetCurrentPoint(PreviewScrollViewer).Properties;
+
+            // Right-button or Middle-button drag pans the zoomed image cleanly even while Brush Mode is active.
+            if (props.IsRightButtonPressed || props.IsMiddleButtonPressed)
+            {
+                _isPanning = true;
+                _panStartPoint = e.GetCurrentPoint(PreviewScrollViewer).Position;
+                _panStartHOffset = PreviewScrollViewer.HorizontalOffset;
+                _panStartVOffset = PreviewScrollViewer.VerticalOffset;
+                BrushSurfaceGrid.CapturePointer(e.Pointer);
+                return;
+            }
+
+            if (!IsBrushActive || _activeBrushEditor is null || _selectedCutoutResult is null || !props.IsLeftButtonPressed)
+                return;
+
+            var pt = e.GetCurrentPoint(BrushSurfaceGrid).Position;
+            _lastCursorDipPoint = pt;
+            if (!TryMapPointerToImage(pt, out double imgX, out double imgY, out double fitScale))
+                return;
+
+            _isBrushing = true;
+            _pendingBrushDipPoint = null;
+            _lastPaintTickMs = Environment.TickCount64;
+            BrushSurfaceGrid.CapturePointer(e.Pointer);
+            _activeBrushEditor.BeginStroke();
+
+            double zoom = Math.Max(1.0, PreviewScrollViewer.ZoomFactor);
+            double radiusPx = (BrushSizeSlider.Value * 0.5) / (fitScale * zoom);
+            double hardness = BrushHardnessSlider.Value / 100.0;
+            _activeBrushEditor.PaintStrokeSegment(imgX, imgY, imgX, imgY, radiusPx, hardness, ActiveBrushAction);
+            _lastBrushImgPoint = new Windows.Foundation.Point(imgX, imgY);
+            UpdateBrushCursorVisual(pt);
+        }
+
+        private void BrushSurfaceGrid_PointerMoved(object sender, PointerRoutedEventArgs e)
+        {
+            if (_isPanning)
+            {
+                var panPt = e.GetCurrentPoint(PreviewScrollViewer).Position;
+                double dx = panPt.X - _panStartPoint.X;
+                double dy = panPt.Y - _panStartPoint.Y;
+                PreviewScrollViewer.ChangeView(
+                    Math.Max(0, _panStartHOffset - dx),
+                    Math.Max(0, _panStartVOffset - dy),
+                    null,
+                    disableAnimation: true);
+                return;
+            }
+
+            if (!IsBrushActive || _activeBrushEditor is null)
+            {
+                BrushCursorEllipse.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            var pt = e.GetCurrentPoint(BrushSurfaceGrid).Position;
+            _lastCursorDipPoint = pt;
+            UpdateBrushCursorVisual(pt);
+
+            if (!_isBrushing)
+                return;
+
+            // Coalesce/throttle high-frequency pointer events to ~60fps (16ms) for buttery performance
+            long now = Environment.TickCount64;
+            if (now - _lastPaintTickMs < 16)
+            {
+                _pendingBrushDipPoint = pt;
+                return;
+            }
+
+            _lastPaintTickMs = now;
+            _pendingBrushDipPoint = null;
+            PaintSegmentToPointer(pt);
+        }
+
+        private void BrushSurfaceGrid_PointerReleased(object sender, PointerRoutedEventArgs e)
+        {
+            if (_isPanning)
+            {
+                _isPanning = false;
+                BrushSurfaceGrid.ReleasePointerCapture(e.Pointer);
+                return;
+            }
+
+            if (!_isBrushing)
+                return;
+
+            if (_pendingBrushDipPoint is { } pendingPt)
+            {
+                _pendingBrushDipPoint = null;
+                PaintSegmentToPointer(pendingPt);
+            }
+
+            _isBrushing = false;
+            BrushSurfaceGrid.ReleasePointerCapture(e.Pointer);
+            ScheduleDebouncedBrushCommit();
+        }
+
+        private void PaintSegmentToPointer(Windows.Foundation.Point pt)
+        {
+            if (_activeBrushEditor is null)
+                return;
+
+            if (!TryMapPointerToImage(pt, out double imgX, out double imgY, out double fitScale))
+                return;
+
+            double zoom = Math.Max(1.0, PreviewScrollViewer.ZoomFactor);
+            double radiusPx = (BrushSizeSlider.Value * 0.5) / (fitScale * zoom);
+            double hardness = BrushHardnessSlider.Value / 100.0;
+            _activeBrushEditor.PaintStrokeSegment(
+                _lastBrushImgPoint.X, _lastBrushImgPoint.Y,
+                imgX, imgY,
+                radiusPx, hardness, ActiveBrushAction);
+
+            _lastBrushImgPoint = new Windows.Foundation.Point(imgX, imgY);
+        }
+
+        private void BrushSurfaceGrid_PointerExited(object sender, PointerRoutedEventArgs e)
+        {
+            if (!_isBrushing && !_isPanning)
+            {
+                _lastCursorDipPoint = null;
+                BrushCursorEllipse.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void UndoBrushButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_activeBrushEditor is null || !_activeBrushEditor.Undo())
+                return;
+
+            UndoBrushButton.IsEnabled = _activeBrushEditor.CanUndo;
+            ScheduleDebouncedBrushCommit();
+            GlobalStatusText.Text = "Undid last mask brush stroke.";
+        }
+
+        private void ResetMaskButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_selectedCutoutResult is null)
+                return;
+
+            _activeBrushEditor ??= new MaskBrushEditor(_selectedCutoutResult);
+            _activeBrushEditor.ResetToOriginalMask();
+            UndoBrushButton.IsEnabled = _activeBrushEditor.CanUndo;
+            ScheduleDebouncedBrushCommit();
+            GlobalStatusText.Text = "Mask reset to original AI cutout.";
+        }
+
+        private async void ScheduleDebouncedBrushCommit()
+        {
+            _brushCommitDebounceCts?.Cancel();
+            var cts = new CancellationTokenSource();
+            _brushCommitDebounceCts = cts;
+
+            try
+            {
+                await Task.Delay(300, cts.Token);
+                await CommitActiveBrushEditsAsync();
+            }
+            catch (OperationCanceledException)
+            {
+                // Superseded by newer stroke/undo
+            }
+        }
+
+        private async Task CommitActiveBrushEditsAsync()
+        {
+            if (_activeBrushEditor is null || _selectedCutoutResult is null || _selectedPhoto is null)
+                return;
+
+            _selectedCutoutResult = await _activeBrushEditor.CommitToResultAsync(_selectedCutoutResult);
+            _cutoutCache[_selectedPhoto.FilePath] = _selectedCutoutResult;
+            UndoBrushButton.IsEnabled = _activeBrushEditor.CanUndo;
+
+            string autoSavePath = GetDefaultCutoutPath(_selectedPhoto.FilePath);
+            bool printMeta = ShowMetadataCheckBox.IsChecked ?? true;
+            await BackgroundRemovalService.SaveCutoutPngAsync(_selectedCutoutResult, autoSavePath, includeMetadataStrip: printMeta);
+            _selectedPhoto.CutoutPath = autoSavePath;
+        }
+
+        private void UpdateBrushCursorVisual(Windows.Foundation.Point pt)
+        {
+            if (!IsBrushActive)
+            {
+                BrushCursorEllipse.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            double zoom = Math.Max(1.0, PreviewScrollViewer.ZoomFactor);
+            double diameter = BrushSizeSlider.Value / zoom;
+            BrushCursorEllipse.Width = diameter;
+            BrushCursorEllipse.Height = diameter;
+            BrushCursorEllipse.StrokeThickness = 2.0 / zoom;
+            Canvas.SetLeft(BrushCursorEllipse, pt.X - diameter * 0.5);
+            Canvas.SetTop(BrushCursorEllipse, pt.Y - diameter * 0.5);
+            BrushCursorEllipse.Visibility = Visibility.Visible;
+        }
+
+        private bool TryMapPointerToImage(
+            Windows.Foundation.Point pt,
+            out double imgX,
+            out double imgY,
+            out double scale)
+        {
+            imgX = 0;
+            imgY = 0;
+            scale = 1;
+
+            if (_activeBrushEditor is null)
+                return false;
+
+            // PreviewImage has Margin="12" inside BrushSurfaceGrid (Padding="0")
+            const double pad = 12.0;
+            double contentW = BrushSurfaceGrid.ActualWidth - pad * 2.0;
+            double contentH = BrushSurfaceGrid.ActualHeight - pad * 2.0;
+            if (contentW < 1 || contentH < 1)
+                return false;
+
+            int imgW = _activeBrushEditor.Width;
+            int imgH = _activeBrushEditor.Height;
+            scale = Math.Min(contentW / imgW, contentH / imgH);
+            if (scale <= 0)
+                return false;
+
+            double renderedW = imgW * scale;
+            double renderedH = imgH * scale;
+            double offsetX = pad + (contentW - renderedW) * 0.5;
+            double offsetY = pad + (contentH - renderedH) * 0.5;
+
+            imgX = (pt.X - offsetX) / scale;
+            imgY = (pt.Y - offsetY) / scale;
+
+            double zoom = Math.Max(1.0, PreviewScrollViewer.ZoomFactor);
+            double margin = BrushSizeSlider.Value / (scale * zoom);
+            return imgX >= -margin &&
+                   imgY >= -margin &&
+                   imgX <= imgW + margin &&
+                   imgY <= imgH + margin;
+        }
+
+        #endregion
+
+        #region PrinterInfo Tab
+
+        private async void RefreshPrintersButton_Click(object sender, RoutedEventArgs e)
+        {
+            await RefreshPrintersAsync();
+        }
+
+        private async Task RefreshPrintersAsync()
+        {
+            _printersLoaded = true;
+            PrinterSummaryText.Text = "Querying Windows Print Spooler…";
+            try
+            {
+                var printers = await PrinterInfoService.GetPrintersAsync();
+                PrintersListControl.ItemsSource = printers;
+                int readyCount = printers.Count(p => p.IsHealthy);
+                PrinterSummaryText.Text = $"{printers.Count} printer(s) detected ({readyCount} ready)";
+            }
+            catch (Exception ex)
+            {
+                PrinterSummaryText.Text = $"Failed to query printers: {ex.Message}";
+            }
+        }
+
+        private async void OpenWindowsPrinterSettingsButton_Click(object sender, RoutedEventArgs e)
+        {
+            await Launcher.LaunchUriAsync(new Uri("ms-settings:printers"));
+        }
+
+        private void OpenPrinterPropertiesButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { Tag: string printerName } && !string.IsNullOrWhiteSpace(printerName))
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "rundll32.exe",
+                        Arguments = $"printui.dll,PrintUIEntry /p /n \"{printerName}\"",
+                        UseShellExecute = false
+                    });
+                }
+                catch (Exception ex)
+                {
+                    PrinterSummaryText.Text = $"Could not open properties for {printerName}: {ex.Message}";
+                }
+            }
+        }
+
+        #endregion
+
+        #region Excel & Word Embedded Tabs
+
+        private async Task LaunchExcelAsync(string? filePath)
+        {
+            _excelInitialized = true;
+            ExcelLoadingState.Visibility = Visibility.Visible;
+            ExcelPlaceholderText.Text = string.IsNullOrWhiteSpace(filePath)
+                ? "Opening Microsoft Excel inside this tab…"
+                : $"Opening {Path.GetFileName(filePath)} in Microsoft Excel…";
+            ExcelStatusText.Text = "Launching Microsoft Excel…";
+
+            try
+            {
+                IntPtr hwnd = await _excelHostService.LaunchOrOpenFileAsync(filePath);
+                if (hwnd != IntPtr.Zero)
+                {
+                    UpdateLayout();
+                    ExcelWindowHost.AttachWindow(hwnd);
+                    ExcelWindowHost.SetTabActive(ReferenceEquals(MainTabBar.SelectedItem, ExcelTabItem));
+                    ExcelLoadingState.Visibility = Visibility.Collapsed;
+                    ExcelStatusText.Text = string.IsNullOrWhiteSpace(filePath)
+                        ? "Microsoft Excel active inside tab"
+                        : $"Excel: {filePath}";
+                }
+                else
+                {
+                    ExcelPlaceholderText.Text = "Could not locate Excel window. Ensure Microsoft Excel is installed.";
+                    ExcelStatusText.Text = "Excel window not detected";
+                }
+            }
+            catch (Exception ex)
+            {
+                ExcelPlaceholderText.Text = $"Excel error: {ex.Message}";
+                ExcelStatusText.Text = $"Excel error: {ex.Message}";
+            }
+        }
+
+        private async void LaunchExcelBlankButton_Click(object sender, RoutedEventArgs e) =>
+            await LaunchExcelAsync(null);
+
+        private async void OpenExcelFileButton_Click(object sender, RoutedEventArgs e)
+        {
+            var window = App.MainWindow;
+            if (window is null) return;
+
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add(".xlsx");
+            picker.FileTypeFilter.Add(".xlsm");
+            picker.FileTypeFilter.Add(".xls");
+            picker.FileTypeFilter.Add(".csv");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
+
+            var file = await picker.PickSingleFileAsync();
+            if (file is not null)
+                await LaunchExcelAsync(file.Path);
+        }
+
+        private void CloseExcelButton_Click(object sender, RoutedEventArgs e)
+        {
+            ExcelWindowHost.Detach(closeHostedWindow: true);
+            _excelHostService.Close();
+            _excelInitialized = false;
+            ExcelLoadingState.Visibility = Visibility.Visible;
+            ExcelPlaceholderText.Text = "Excel closed. Click New / Focus Excel or Open Workbook to reopen.";
+            ExcelStatusText.Text = "Excel closed";
+        }
+
+        private async Task LaunchWordAsync(string? filePath)
+        {
+            _wordInitialized = true;
+            WordLoadingState.Visibility = Visibility.Visible;
+            WordPlaceholderText.Text = string.IsNullOrWhiteSpace(filePath)
+                ? "Opening Microsoft Word inside this tab…"
+                : $"Opening {Path.GetFileName(filePath)} in Microsoft Word…";
+            WordStatusText.Text = "Launching Microsoft Word…";
+
+            try
+            {
+                IntPtr hwnd = await _wordHostService.LaunchOrOpenFileAsync(filePath);
+                if (hwnd != IntPtr.Zero)
+                {
+                    UpdateLayout();
+                    WordWindowHost.AttachWindow(hwnd);
+                    WordWindowHost.SetTabActive(ReferenceEquals(MainTabBar.SelectedItem, WordTabItem));
+                    WordLoadingState.Visibility = Visibility.Collapsed;
+                    WordStatusText.Text = string.IsNullOrWhiteSpace(filePath)
+                        ? "Microsoft Word active inside tab"
+                        : $"Word: {filePath}";
+                }
+                else
+                {
+                    WordPlaceholderText.Text = "Could not locate Word window. Ensure Microsoft Word is installed.";
+                    WordStatusText.Text = "Word window not detected";
+                }
+            }
+            catch (Exception ex)
+            {
+                WordPlaceholderText.Text = $"Word error: {ex.Message}";
+                WordStatusText.Text = $"Word error: {ex.Message}";
+            }
+        }
+
+        private async void LaunchWordBlankButton_Click(object sender, RoutedEventArgs e) =>
+            await LaunchWordAsync(null);
+
+        private async void OpenWordFileButton_Click(object sender, RoutedEventArgs e)
+        {
+            var window = App.MainWindow;
+            if (window is null) return;
+
+            var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+            picker.FileTypeFilter.Add(".docx");
+            picker.FileTypeFilter.Add(".doc");
+            picker.FileTypeFilter.Add(".rtf");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
+
+            var file = await picker.PickSingleFileAsync();
+            if (file is not null)
+                await LaunchWordAsync(file.Path);
+        }
+
+        private void CloseWordButton_Click(object sender, RoutedEventArgs e)
+        {
+            WordWindowHost.Detach(closeHostedWindow: true);
+            _wordHostService.Close();
+            _wordInitialized = false;
+            WordLoadingState.Visibility = Visibility.Visible;
+            WordPlaceholderText.Text = "Word closed. Click New / Focus Word or Open Document to reopen.";
+            WordStatusText.Text = "Word closed";
+        }
+
+        #endregion
+
+        #region Models Tab
+
+        private void RefreshModelsCatalogUi()
+        {
+            ModelsDirectoryText.Text = $"Models folder: {ModelCatalog.ResolveModelsDirectory()}";
+            bool anyMissing = false;
+            foreach (var item in _modelItems)
+            {
+                item.RefreshDiskState();
+                if (!item.IsDownloaded)
+                    anyMissing = true;
+            }
+            DownloadAllMissingModelsButton.Visibility = anyMissing ? Visibility.Visible : Visibility.Collapsed;
+            RefreshModelAvailabilityStatus();
+        }
+
+        private void RefreshModelsTabButton_Click(object sender, RoutedEventArgs e)
+        {
+            ModelsFeedbackBar.IsOpen = false;
+            foreach (var item in _modelItems)
+                item.ErrorMessage = string.Empty;
+            RefreshModelsCatalogUi();
+        }
+
+        private void OpenModelsFolderButton_Click(object sender, RoutedEventArgs e)
+        {
+            string dir = ModelCatalog.ResolveModelsDirectory();
+            Directory.CreateDirectory(dir);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+
+        private async void DownloadSingleModelButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { Tag: ModelCatalogItem item })
+            {
+                await DownloadCatalogItemAsync(item);
+            }
+        }
+
+        private async void BrowseImportModelButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not FrameworkElement { Tag: ModelCatalogItem item })
+                return;
+
+            var window = App.MainWindow;
+            if (window is null)
+                return;
+
+            var picker = new FileOpenPicker
+            {
+                SuggestedStartLocation = PickerLocationId.Downloads
+            };
+            picker.FileTypeFilter.Add(".onnx");
+            InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
+
+            StorageFile? file = await picker.PickSingleFileAsync();
+            if (file is null)
+                return;
+
+            item.IsBusy = true;
+            item.ErrorMessage = string.Empty;
+            ModelsFeedbackBar.IsOpen = false;
+
+            try
+            {
+                await ModelDownloadService.ImportLocalModelAsync(file.Path, item.Definition);
+                ShowModelsFeedback(InfoBarSeverity.Success, "Model Imported", $"{item.DisplayName} imported from {file.Name}.");
+                GlobalStatusText.Text = $"Imported {item.DisplayName} from {file.Path}";
+            }
+            catch (Exception ex)
+            {
+                item.ErrorMessage = $"Import failed: {ex.Message}";
+                ShowModelsFeedback(InfoBarSeverity.Error, $"Failed to import {item.DisplayName}", ex.Message);
+                GlobalStatusText.Text = item.ErrorMessage;
+            }
+            finally
+            {
+                item.IsBusy = false;
+                RefreshModelsCatalogUi();
+            }
+        }
+
+        private async void DownloadAllMissingModelsButton_Click(object sender, RoutedEventArgs e)
+        {
+            int failures = 0;
+            foreach (var item in _modelItems.Where(m => !m.IsDownloaded).ToList())
+            {
+                if (!await DownloadCatalogItemAsync(item))
+                    failures++;
+            }
+
+            if (failures == 0)
+            {
+                ShowModelsFeedback(InfoBarSeverity.Success, "All Models Ready", "All required ONNX models downloaded and verified.");
+            }
+            else
+            {
+                ShowModelsFeedback(InfoBarSeverity.Error, "Some Downloads Failed", $"{failures} model(s) failed validation or download. Check the error message on each card.");
+            }
+        }
+
+        private void DeleteSingleModelButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is FrameworkElement { Tag: ModelCatalogItem item })
+            {
+                item.ErrorMessage = string.Empty;
+                try
+                {
+                    if (File.Exists(item.LocalPath))
+                        File.Delete(item.LocalPath);
+                    ShowModelsFeedback(InfoBarSeverity.Informational, "Model Removed", $"Deleted local file {item.FileName}.");
+                }
+                catch (Exception ex)
+                {
+                    item.ErrorMessage = $"Delete failed: {ex.Message}";
+                    ShowModelsFeedback(InfoBarSeverity.Error, "Delete Failed", ex.Message);
+                    GlobalStatusText.Text = $"Could not delete {item.FileName}: {ex.Message}";
+                }
+                RefreshModelsCatalogUi();
+            }
+        }
+
+        private async Task<bool> DownloadCatalogItemAsync(ModelCatalogItem item)
+        {
+            item.IsBusy = true;
+            item.DownloadProgress = 0;
+            item.ErrorMessage = string.Empty;
+            ModelsFeedbackBar.IsOpen = false;
+            try
+            {
+                var progress = new Progress<double>(pct => item.DownloadProgress = pct);
+                await _downloadService.DownloadSingleModelAsync(item.Definition, item.DownloadUrl, progress);
+                ShowModelsFeedback(InfoBarSeverity.Success, "Download Complete", $"{item.DisplayName} verified and saved to {item.LocalPath}.");
+                GlobalStatusText.Text = $"Downloaded {item.DisplayName} to {item.LocalPath}";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                item.ErrorMessage = $"Download failed: {ex.Message}";
+                ShowModelsFeedback(InfoBarSeverity.Error, $"Failed to download {item.DisplayName}", ex.Message);
+                GlobalStatusText.Text = $"Failed to download {item.DisplayName}: {ex.Message}";
+                return false;
+            }
+            finally
+            {
+                item.IsBusy = false;
+                RefreshModelsCatalogUi();
+            }
+        }
+
+        private void ShowModelsFeedback(InfoBarSeverity severity, string title, string message)
+        {
+            ModelsFeedbackBar.Severity = severity;
+            ModelsFeedbackBar.Title = title;
+            ModelsFeedbackBar.Message = message;
+            ModelsFeedbackBar.IsOpen = true;
+        }
+
+        #endregion
 
         private async void OpenCutoutInPhotosButton_Click(object sender, RoutedEventArgs e)
         {
